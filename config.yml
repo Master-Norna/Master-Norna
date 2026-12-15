@@ -60,7 +60,7 @@ works:
     seal_style: line             # line 言式细框（默认） / outline 粗框朱文 / solid 白文（朱底白字）
     desc: A lightweight AI agent for contest teamwork and nonlinear learning.   # 最多两行，过长会截断
     tags: [AGENT, OPEN SOURCE]
-    url: https://github.com/Master-Norna/yan   # 留空则卡片不加链接
+    url: https://github.com/yan-systems/yan   # 留空则卡片不加链接
 
   - id: tianlai
     name: Caelison
