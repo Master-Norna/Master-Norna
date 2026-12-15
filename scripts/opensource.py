@@ -2,6 +2,8 @@
 
 左栏：合并进别人仓库的 PR（只算已合并的，还在审、关掉的不计）与项目数；
 右栏：自己名下仓库近一年的提交数，和自己仓库里合并的 PR 数。
+「自己的」= 用户名下的仓库 + config.yml 里 profile.orgs 列出的组织：项目搬进组织后仍算自己的，
+不会再把组织里那些 PR 记到左栏去。
 下面列出合并最多的几个项目（朱点＝一个合并的 PR），再接一条最近合并的行迹。
 """
 from datetime import date, datetime
@@ -27,37 +29,48 @@ pageInfo{hasNextPage endCursor}
 nodes{...on PullRequest{title mergedAt repository{nameWithOwner stargazerCount isPrivate}}}}}"""
 
 
-def fetch(login, token, since):
-    """取 since 之后合并进别人仓库（不含自己名下）的 PR，返回 [(仓库, 星数, 合并日期, 标题)]。"""
+def fetch(login, token, since, owners):
+    """取 since 之后合并进别人仓库的 PR，返回 [(仓库, 星数, 合并日期, 标题)]。
+
+    owners 是自己的账号（用户名与组织）：这些仓库里的 PR 算「自己的」，留给右栏。
+    """
+    mine = {o.lower() for o in owners}
+    skip = " ".join(f"-user:{o}" for o in owners)
     prs, after = [], None
     for _ in range(10):  # 最多 1000 条
-        q = f"is:pr is:merged author:{login} -user:{login} merged:>={since:%Y-%m-%d}"
+        q = f"is:pr is:merged author:{login} {skip} merged:>={since:%Y-%m-%d}"
         data = github.graphql(QUERY, {"q": q, "after": after}, token)["search"]
         for n in data["nodes"]:
             repo = n.get("repository")
-            if repo and not repo["isPrivate"] and n.get("mergedAt"):
-                merged = datetime.fromisoformat(n["mergedAt"].replace("Z", "+00:00")).date()
-                prs.append((repo["nameWithOwner"], repo["stargazerCount"], merged, n["title"]))
+            if not (repo and n.get("mergedAt")) or repo["isPrivate"]:
+                continue
+            if repo["nameWithOwner"].split("/", 1)[0].lower() in mine:  # 搜索限定之外再挡一道
+                continue
+            merged = datetime.fromisoformat(n["mergedAt"].replace("Z", "+00:00")).date()
+            prs.append((repo["nameWithOwner"], repo["stargazerCount"], merged, n["title"]))
         if not data["pageInfo"]["hasNextPage"]:
             break
         after = data["pageInfo"]["endCursor"]
     return prs
 
 
-OWN_QUERY = """query($login:String!,$q:String!){
-  user(login:$login){contributionsCollection{commitContributionsByRepository(maxRepositories:100){
-    repository{nameWithOwner owner{login}} contributions{totalCount}}}}
-  self:search(query:$q,type:ISSUE,first:1){issueCount}}"""
+OWN_QUERY = """query($login:String!){user(login:$login){contributionsCollection{commitContributionsByRepository(maxRepositories:100){
+    repository{nameWithOwner owner{login}} contributions{totalCount}}}}}"""
+
+COUNT_QUERY = """query($q:String!){search(type:ISSUE,first:1,query:$q){issueCount}}"""
 
 
-def own(login, token, since):
-    """自己名下（since 之后）：提交数、有提交的仓库数、自己仓库里合并的 PR 数。"""
-    q = f"is:pr is:merged author:{login} user:{login} merged:>={since:%Y-%m-%d}"
-    d = github.graphql(OWN_QUERY, {"login": login, "q": q}, token)
-    mine = [r for r in d["user"]["contributionsCollection"]["commitContributionsByRepository"]
-            if r["repository"]["owner"]["login"].lower() == login.lower()]
-    return {"commits": sum(r["contributions"]["totalCount"] for r in mine),
-            "repos": len(mine), "prs": d["self"]["issueCount"]}
+def own(login, token, since, owners):
+    """自己名下（用户名与组织）近一年：提交数、有提交的仓库数、自己仓库里合并的 PR 数。"""
+    mine = {o.lower() for o in owners}
+    d = github.graphql(OWN_QUERY, {"login": login}, token)
+    repos = [r for r in d["user"]["contributionsCollection"]["commitContributionsByRepository"]
+             if r["repository"]["owner"]["login"].lower() in mine]
+    prs = sum(github.graphql(COUNT_QUERY, {"q": f"is:pr is:merged author:{login} user:{o} "
+                                                f"merged:>={since:%Y-%m-%d}"}, token)["search"]["issueCount"]
+              for o in owners)
+    return {"commits": sum(r["contributions"]["totalCount"] for r in repos),
+            "repos": len(repos), "prs": prs}
 
 
 def mock():

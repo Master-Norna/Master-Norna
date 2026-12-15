@@ -1,6 +1,7 @@
 """语言：写过哪些语言。一个仓库只算它的主语言，按仓库数排。
 
 两处仓库都算：自己名下公开、非 fork 的（own），和合并过 PR 的别人的项目（merged）。
+「自己的」= 用户名下的仓库 + config.yml 里 profile.orgs 列出的组织，项目搬进组织不会变成别人的项目。
 不按代码量排：一个大仓库就能盖过别的，Lean 那样的小仓库会排不上；HTML、CSS 这类陪衬也就挤不进来。
 画法是圈点：一个仓库一粒，墨点自己的、朱点合并进的（同「开源」的朱点），点后写总数。
 """
@@ -12,14 +13,18 @@ W, X0 = 840, 44
 DOTS_X, TOP, PITCH, STEP = X0 + 120, 64, 30, 13
 MAX_DOTS = 40  # 一行最多画几粒：再多就按比例缩，后面的数照写实数
 
-OWN = """query($login:String!){user(login:$login){repositories(first:100,ownerAffiliations:OWNER,isFork:false,
+OWN = """query($login:String!){repositoryOwner(login:$login){repositories(first:100,ownerAffiliations:OWNER,isFork:false,
 privacy:PUBLIC){nodes{primaryLanguage{name}}}}}"""
 MERGED = """query($q:String!,$after:String){search(type:ISSUE,first:100,query:$q,after:$after){
 pageInfo{hasNextPage endCursor}nodes{...on PullRequest{repository{nameWithOwner isPrivate primaryLanguage{name}}}}}}"""
 
 
-def fetch(login, token):
-    """返回 [(语言, 自己的仓库数, 合并过 PR 的项目数)]，按两者之和从多到少。"""
+def fetch(login, token, owners):
+    """返回 [(语言, 自己的仓库数, 合并过 PR 的项目数)]，按两者之和从多到少。
+
+    owners 是自己的账号（用户名与组织）：这些账号下的仓库算「自己的」，其余算合并进的别人的项目。
+    """
+    mine = {o.lower() for o in owners}
     count = {}
 
     def add(lang, key):
@@ -27,16 +32,21 @@ def fetch(login, token):
             c = count.setdefault(lang["name"], {"own": 0, "merged": 0})
             c[key] += 1
 
-    for r in github.graphql(OWN, {"login": login}, token)["user"]["repositories"]["nodes"]:
-        add(r["primaryLanguage"], "own")
+    for owner in owners:  # repositoryOwner 个人与组织都能取
+        for r in github.graphql(OWN, {"login": owner}, token)["repositoryOwner"]["repositories"]["nodes"]:
+            add(r["primaryLanguage"], "own")
+    skip = " ".join(f"-user:{o}" for o in owners)
     seen, after = set(), None
     for _ in range(10):
-        data = github.graphql(MERGED, {"q": f"is:pr is:merged author:{login} -user:{login}", "after": after}, token)["search"]
+        data = github.graphql(MERGED, {"q": f"is:pr is:merged author:{login} {skip}", "after": after}, token)["search"]
         for n in data["nodes"]:
             repo = n.get("repository")
-            if repo and not repo["isPrivate"] and repo["nameWithOwner"] not in seen:
-                seen.add(repo["nameWithOwner"])
-                add(repo["primaryLanguage"], "merged")
+            if not repo or repo["isPrivate"] or repo["nameWithOwner"] in seen:
+                continue
+            if repo["nameWithOwner"].split("/", 1)[0].lower() in mine:  # 搜索限定之外再挡一道
+                continue
+            seen.add(repo["nameWithOwner"])
+            add(repo["primaryLanguage"], "merged")
         if not data["pageInfo"]["hasNextPage"]:
             break
         after = data["pageInfo"]["endCursor"]

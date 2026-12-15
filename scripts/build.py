@@ -128,6 +128,8 @@ def main():
 
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     login = cfg["profile"]["login"]
+    # 「自己的」仓库：用户名 + 自己名下的组织（项目搬进组织后仍算自己的）
+    owners = [login] + [str(o) for o in cfg["profile"].get("orgs") or []]
 
     b = cfg["banner"]
     colophon = b.get("colophon", "").format(**almanac.fields(day))
@@ -165,8 +167,8 @@ def main():
     if token:
         try:
             since = day - timedelta(days=365)
-            prs = opensource.fetch(login, token, since)
-            own = opensource.own(login, token, since)
+            prs = opensource.fetch(login, token, since, owners)
+            own = opensource.own(login, token, since, owners)
         except Exception as e:
             print(f"取 PR 记录失败，保留现有 assets/opensource-*.svg、merged-*.svg：{e}")
             prs = own = None
@@ -183,7 +185,7 @@ def main():
     langs = None
     if token:
         try:
-            langs = languages.fetch(login, token)
+            langs = languages.fetch(login, token, owners)
         except Exception as e:
             print(f"取仓库语言失败，保留现有 assets/languages-*.svg：{e}")
             keep_themed("languages")
