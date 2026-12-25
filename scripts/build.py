@@ -4,6 +4,7 @@
   - 设了 GITHUB_TOKEN（Actions 里自动有）时，「墨痕」「开源」「语言」用真实数据；否则用示意数据。
   - BUILD_DATE=2026-02-04 可指定日期（默认北京时间今天），用于预览落款。
 """
+import hashlib
 import os
 import re
 import sys
@@ -52,6 +53,15 @@ def today():
 
 
 written = set()
+ASSET_BASE = ""  # config.yml 的 assets_base；空串 = README 里用仓库相对路径
+
+
+def asset_url(name):
+    """素材在 README 里的地址。配了 assets_base 时带上内容哈希，内容一变地址就变，绕开旧缓存。"""
+    if not ASSET_BASE:
+        return f"assets/{name}"
+    digest = hashlib.sha1((ASSETS / name).read_bytes()).hexdigest()[:8]
+    return f"{ASSET_BASE}/{name}?v={digest}"
 
 
 def write(name, text):
@@ -81,14 +91,18 @@ def themed(stem, alt, width="100%", href=None):
     """浅 / 深两张图，按 GitHub 自己的主题设置二选一。
 
     不用 <picture>：它跟的是系统的 prefers-color-scheme，GitHub 设成浅色而系统是深色时会显示深色版。
-    GitHub 的样式表按链接 href 末尾的 #gh-light-mode-only / #gh-dark-mode-only 隐藏另一张：
-    有 href 的把记号挂在 href 上；没有的挂在 src 上，GitHub 自动给图片包一层指向原图的链接，记号随之带上。
+    GitHub 的样式表按 <a> 的 href 末尾的 #gh-light-mode-only / #gh-dark-mode-only 隐藏另一张
+    （选择器只认 href，不认 src）。素材走外链（assets_base）时图会被改写成 camo 代理地址，
+    src 上的记号进了代理路径就不再是末尾，所以一律用 <a> 包起来：有链接的用项目地址挂记号，
+    没有的把记号挂在素材自己的地址上。
     """
     out = []
     for theme in ("light", "dark"):
         mark = f"#gh-{theme}-mode-only"
-        img = f'<img src="assets/{stem}-{theme}.svg{"" if href else mark}" width="{width}" alt="{alt}">'
-        out.append(f'<a href="{href}{mark}">{img}</a>' if href else img)
+        src = asset_url(f"{stem}-{theme}.svg")
+        img = f'<img src="{src}" width="{width}" alt="{alt}">'
+        link = f"{href}{mark}" if href else f"{src}{mark}"
+        out.append(f'<a href="{link}">{img}</a>')
     return "".join(out)
 
 
@@ -112,8 +126,30 @@ def update_readme(block):
         print("更新 README.md 作品区")
 
 
+def refresh_asset_urls():
+    """README 里手写的素材地址也换成当次的地址（assets_base + 内容哈希），相对路径写法一并认。"""
+    readme = ROOT / "README.md"
+    text = readme.read_text(encoding="utf-8")
+    bases = ["assets"] + ([ASSET_BASE] if ASSET_BASE else [])
+    pat = re.compile(r"(?:%s)/(?P<name>[\w.-]+\.svg)(?:\?v=[0-9a-f]{8})?(?P<frag>#[^\"'\s>]*)?"
+                     % "|".join(re.escape(b) for b in bases))
+
+    def repl(m):
+        name = m.group("name")
+        if not (ASSETS / name).exists():
+            return m.group(0)
+        return asset_url(name) + (m.group("frag") or "")
+
+    new = pat.sub(repl, text)
+    if new != text:
+        readme.write_text(new, encoding="utf-8", newline="\n")
+        print("更新 README.md 素材地址")
+
+
 def main():
+    global ASSET_BASE
     cfg = yaml.safe_load((ROOT / "config.yml").read_text(encoding="utf-8"))
+    ASSET_BASE = str(cfg.get("assets_base") or "").rstrip("/")
     font_dir = ROOT / cfg["fonts"].get("dir", "fonts")
     serif_path = fetch_font(cfg["fonts"]["serif"], font_dir)
     fonts = {
@@ -193,6 +229,9 @@ def main():
         langs = languages.mock()
     if langs:
         write_themed("languages", lambda: languages.build(fonts, langs, cfg.get("languages", {}).get("rows", 6)))
+
+    # 全部素材齐了再改 README：手写的那些素材地址换成当次的（CDN + 内容哈希）
+    refresh_asset_urls()
 
     # 清理不再生成的素材（比如从 config 里删掉的作品、改成明暗两版之前的旧文件）
     for old in ASSETS.glob("*.svg"):

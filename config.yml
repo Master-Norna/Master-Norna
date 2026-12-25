@@ -8,6 +8,16 @@ profile:
   orgs: [yan-systems]            # 自己名下的组织。仓库搬进组织后仍算「自己的」，不记成合并进的别人的项目；
                                  # 以后再搬，往这里加一个组织名即可（「开源」与「语言」都看这份名单）
 
+# ── 素材地址 ───────────────────────────────────────────────────
+# README 里的图经 jsDelivr 取（GitHub 会把外链图改写成自己的 camo 图片代理）：
+#   浏览器 → camo.githubusercontent.com → cdn.jsdelivr.net → 本仓
+# 不用仓库相对路径：相对路径落到 raw.githubusercontent.com，那里偶发 503
+# （Backend.max_conn reached），一次十几张图里总会缺一两张，看着就像「图破了」。
+# camo 与 jsDelivr 各缓存 12 小时：构建时给每张图的地址带上内容哈希（?v=…），内容一变
+# 地址就变；工作流提交后再清一次 jsDelivr 缓存，旧图不滞留（见 build.yml 的 purge 一步）。
+# 写法 https://cdn.jsdelivr.net/gh/<用户>/<仓库>@<分支>/assets；留空则回到仓库相对路径。
+assets_base: https://cdn.jsdelivr.net/gh/Master-Norna/Master-Norna@main/assets
+
 fonts:                           # 构建时从 github.com/google/fonts 下载，访客不需要装字体
   dir: fonts
   serif: ofl/notoserifsc/NotoSerifSC[wght].ttf    # 宋体：正文、标题、卡片
