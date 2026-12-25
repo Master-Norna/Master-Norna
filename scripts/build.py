@@ -3,10 +3,12 @@
 用法：python scripts/build.py
   - 设了 GITHUB_TOKEN（Actions 里自动有）时，「墨痕」「开源」「语言」用真实数据；否则用示意数据。
   - BUILD_DATE=2026-02-04 可指定日期（默认北京时间今天），用于预览落款。
+  - --pin：只刷新 README 里的素材地址（指到每个文件最后一次改动所在的提交），不重画素材；
+    提交新素材之后要再跑一次它，新内容才算「有了自己的提交」。
 """
-import hashlib
 import os
 import re
+import subprocess
 import sys
 import urllib.parse
 import urllib.request
@@ -54,14 +56,28 @@ def today():
 
 written = set()
 ASSET_BASE = ""  # config.yml 的 assets_base；空串 = README 里用仓库相对路径
+_sha_cache = {}
+
+
+def last_commit(name):
+    """素材文件最后一次改动的提交（短 sha）。新画还没提交的素材没有，返回空串。"""
+    if name not in _sha_cache:
+        out = subprocess.run(["git", "log", "-1", "--format=%h", "--", f"assets/{name}"],
+                             cwd=ROOT, capture_output=True, text=True)
+        _sha_cache[name] = out.stdout.strip() if out.returncode == 0 else ""
+    return _sha_cache[name]
 
 
 def asset_url(name):
-    """素材在 README 里的地址。配了 assets_base 时带上内容哈希，内容一变地址就变，绕开旧缓存。"""
+    """素材在 README 里的地址。
+
+    配了 assets_base 时用 jsDelivr，并固定到该文件最后一次改动的提交（@<sha>）：
+    地址随内容变、又是永久缓存（jsDelivr 对分支 @main 的解析要缓存半天，清缓存也刷不动，
+    2026-12-25 实测），camo 与 jsDelivr 都不用等过期。新素材还没提交时先挂 main 凑合。
+    """
     if not ASSET_BASE:
         return f"assets/{name}"
-    digest = hashlib.sha1((ASSETS / name).read_bytes()).hexdigest()[:8]
-    return f"{ASSET_BASE}/{name}?v={digest}"
+    return f"{ASSET_BASE}@{last_commit(name) or 'main'}/assets/{name}"
 
 
 def write(name, text):
@@ -127,12 +143,14 @@ def update_readme(block):
 
 
 def refresh_asset_urls():
-    """README 里手写的素材地址也换成当次的地址（assets_base + 内容哈希），相对路径写法一并认。"""
+    """README 里的素材地址统一刷成当次的地址（jsDelivr + 该文件最后一次改动的提交）。
+
+    相对路径、旧地址、带 ?v= 的地址都认；片段（#gh-*-mode-only）原样留着。
+    """
     readme = ROOT / "README.md"
     text = readme.read_text(encoding="utf-8")
-    bases = ["assets"] + ([ASSET_BASE] if ASSET_BASE else [])
-    pat = re.compile(r"(?:%s)/(?P<name>[\w.-]+\.svg)(?:\?v=[0-9a-f]{8})?(?P<frag>#[^\"'\s>]*)?"
-                     % "|".join(re.escape(b) for b in bases))
+    pat = re.compile(r"(?:https?://[^\"'\s<>]+?/)?assets/(?P<name>[\w.-]+\.svg)"
+                     r"(?:\?v=[0-9a-f]+)?(?P<frag>#[^\"'\s>]*)?")
 
     def repl(m):
         name = m.group("name")
@@ -230,7 +248,7 @@ def main():
     if langs:
         write_themed("languages", lambda: languages.build(fonts, langs, cfg.get("languages", {}).get("rows", 6)))
 
-    # 全部素材齐了再改 README：手写的那些素材地址换成当次的（CDN + 内容哈希）
+    # 全部素材齐了再改 README：手写的那些素材地址刷成 jsDelivr 固定提交的地址
     refresh_asset_urls()
 
     # 清理不再生成的素材（比如从 config 里删掉的作品、改成明暗两版之前的旧文件）
@@ -241,4 +259,9 @@ def main():
 
 
 if __name__ == "__main__":
+    if "--pin" in sys.argv:
+        # 只刷 README 的素材地址：素材提交之后跑，新内容才查得到自己所在的提交
+        ASSET_BASE = str(yaml.safe_load((ROOT / "config.yml").read_text(encoding="utf-8")).get("assets_base") or "").rstrip("/")
+        refresh_asset_urls()
+        sys.exit(0)
     sys.exit(main())

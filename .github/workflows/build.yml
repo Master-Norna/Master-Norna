@@ -26,6 +26,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          # 要全量历史：build.py 用 git log 查每个素材最后一次改动所在的提交，固定 CDN 地址
+          fetch-depth: 0
 
       - uses: actions/setup-python@v6
         with:
@@ -56,22 +59,24 @@ jobs:
             echo "素材无变化，跳过提交"
             exit 0
           fi
-          echo "assets=$(git diff --cached --name-only -- assets | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "chore: 更新主页素材"
           git push
+          echo "committed=1" >> "$GITHUB_OUTPUT"
 
-      # README 的图走 jsDelivr（@main 缓存 12 小时）。素材变了就把对应文件的 CDN 缓存清掉，
-      # 不然新画的墨痕、开源数字要等缓存过期才换得出来；清不掉也无妨，12 小时后自然更新。
-      - name: Purge jsDelivr cache
-        if: steps.commit.outputs.assets != ''
-        env:
-          CHANGED: ${{ steps.commit.outputs.assets }}
+      # 新素材落进提交之后，才知道它最后一次改动是哪个提交：再刷一遍 README 的素材地址指过去。
+      # 地址固定到提交（jsDelivr @<sha>）是永久缓存，camo 与 jsDelivr 都不用等过期。
+      - name: Pin asset URLs
+        if: steps.commit.outputs.committed == '1'
         run: |
-          for f in $CHANGED; do
-            name="${f#assets/}"
-            echo "purge $name"
-            curl -fsS --max-time 30 "https://purge.jsdelivr.net/gh/${{ github.repository }}@main/assets/$name" > /dev/null || true
-          done
+          python scripts/build.py --pin
+          git add README.md
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore: 固定素材地址"
+          git push
 

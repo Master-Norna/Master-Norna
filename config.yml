@@ -13,10 +13,12 @@ profile:
 #   浏览器 → camo.githubusercontent.com → cdn.jsdelivr.net → 本仓
 # 不用仓库相对路径：相对路径落到 raw.githubusercontent.com，那里偶发 503
 # （Backend.max_conn reached），一次十几张图里总会缺一两张，看着就像「图破了」。
-# camo 与 jsDelivr 各缓存 12 小时：构建时给每张图的地址带上内容哈希（?v=…），内容一变
-# 地址就变；工作流提交后再清一次 jsDelivr 缓存，旧图不滞留（见 build.yml 的 purge 一步）。
-# 写法 https://cdn.jsdelivr.net/gh/<用户>/<仓库>@<分支>/assets；留空则回到仓库相对路径。
-assets_base: https://cdn.jsdelivr.net/gh/Master-Norna/Master-Norna@main/assets
+# 写法 https://cdn.jsdelivr.net/gh/<用户>/<仓库>；构建时给每个文件插入它最后一次改动
+# 所在的提交 @<sha>（build.py 用 git log 查），地址跟着内容走、还能永久缓存：内容一变
+# 地址就变，camo 与 jsDelivr 都不用等过期。不用 @main——jsDelivr 对分支的解析会缓存
+# 半天，清缓存也刷不动（2026-12-25 实测）。工作流在提交新素材后会再跑一次
+# `python scripts/build.py --pin` 把地址指到新提交。留空则回到仓库相对路径。
+assets_base: https://cdn.jsdelivr.net/gh/Master-Norna/Master-Norna
 
 fonts:                           # 构建时从 github.com/google/fonts 下载，访客不需要装字体
   dir: fonts
